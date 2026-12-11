@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tải ảnh mĩ thuật lên</title>
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html">Art Vault</a>
+    <nav class="nav">
+      <a href="index.html">Thư viện</a>
+      <a class="active" href="upload.html">Tải ảnh lên</a>
+      <a href="secret.html">Mục bí mật</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section id="authCard" class="card">
+      <h1>Xác thực quyền tải ảnh</h1>
+      <p class="muted">Nhập mật khẩu tải ảnh được lưu trên Firebase.</p>
+      <form id="uploadAuthForm" class="field" style="margin-top: 14px;">
+        <label for="uploadPasswordInput">Mật khẩu tải ảnh</label>
+        <input type="password" id="uploadPasswordInput" required autocomplete="current-password" />
+        <button type="submit" class="btn" style="margin-top: 12px;">Mở khóa tải ảnh</button>
+      </form>
+      <div id="authStatus" class="status"></div>
+    </section>
+
+    <section id="uploadPanel" class="card hidden">
+      <h1>Tải ảnh lên thư mục image/</h1>
+      <p class="muted">Token GitHub sẽ tự lấy từ Firebase khi bấm lưu ảnh.</p>
+
+      <form id="uploadForm" style="margin-top: 14px;">
+        <div class="field">
+          <label for="artTitle">Tên tác phẩm</label>
+          <input type="text" id="artTitle" placeholder="Ví dụ: Phác thảo sơn dầu 01" required />
+        </div>
+
+        <div class="field">
+          <label for="artFile">Chọn file ảnh</label>
+          <input type="file" id="artFile" accept="image/*" required />
+        </div>
+
+        <div class="row-inline">
+          <label class="check-label">
+            <input type="checkbox" id="enableWatermark" checked />
+            Đóng dấu bản quyền (Watermark)
+          </label>
+          <label class="check-label">
+            <input type="checkbox" id="isSecretArt" />
+            Đưa vào mục bí mật
+          </label>
+        </div>
+
+        <div id="watermarkOptions" class="row-inline">
+          <div class="field" style="flex: 2; min-width: 180px; margin-bottom: 0;">
+            <label for="watermarkText">Chữ bản quyền</label>
+            <input type="text" id="watermarkText" value="© Bản quyền tác giả" />
+          </div>
+          <div class="field" style="flex: 1; min-width: 140px; margin-bottom: 0;">
+            <label for="watermarkPos">Vị trí</label>
+            <select id="watermarkPos">
+              <option value="bottom-right">Dưới phải</option>
+              <option value="bottom-left">Dưới trái</option>
+              <option value="top-right">Trên phải</option>
+              <option value="top-left">Trên trái</option>
+              <option value="center">Chính giữa</option>
+            </select>
+          </div>
+          <div class="field" style="flex: 1; min-width: 120px; margin-bottom: 0;">
+            <label for="watermarkOpacity">Độ mờ</label>
+            <select id="watermarkOpacity">
+              <option value="0.35">35%</option>
+              <option value="0.55" selected>55%</option>
+              <option value="0.75">75%</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="preview-box">
+          <canvas id="previewCanvas"></canvas>
+          <p class="muted" style="margin-top: 6px;">Xem trước ảnh sau xử lý</p>
+        </div>
+
+        <div class="row-inline" style="margin-top: 16px; margin-bottom: 0;">
+          <button type="submit" id="submitUploadBtn" class="btn">Tải lên GitHub & lưu Firebase</button>
+          <button type="button" id="lockUploadBtn" class="btn secondary">Khóa lại</button>
+        </div>
+      </form>
+
+      <div id="uploadStatus" class="status"></div>
+    </section>
+  </main>
+
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="assets/firebase-init.js"></script>
+  <script src="assets/common.js"></script>
+  <script>
+    (function setupUploadPage() {
+      const UPLOAD_SESSION_KEY = "art_vault_upload_unlocked";
+      const authCard = document.getElementById("authCard");
+      const uploadPanel = document.getElementById("uploadPanel");
+      const authForm = document.getElementById("uploadAuthForm");
+      const authStatus = document.getElementById("authStatus");
+      const uploadForm = document.getElementById("uploadForm");
+      const uploadStatus = document.getElementById("uploadStatus");
+      const fileInput = document.getElementById("artFile");
+      const canvas = document.getElementById("previewCanvas");
+      const enableWm = document.getElementById("enableWatermark");
+      const wmText = document.getElementById("watermarkText");
+      const wmPos = document.getElementById("watermarkPos");
+      const wmOpacity = document.getElementById("watermarkOpacity");
+      const wmOptions = document.getElementById("watermarkOptions");
+      const submitBtn = document.getElementById("submitUploadBtn");
+      const lockBtn = document.getElementById("lockUploadBtn");
+
+      let loadedImg = null;
+      let originalFileName = "artwork.png";
+
+      function setUnlocked(unlocked) {
+        if (unlocked) {
+          sessionStorage.setItem(UPLOAD_SESSION_KEY, "1");
+          authCard.classList.add("hidden");
+          uploadPanel.classList.remove("hidden");
+        } else {
+          sessionStorage.removeItem(UPLOAD_SESSION_KEY);
+          uploadPanel.classList.add("hidden");
+          authCard.classList.remove("hidden");
+        }
+      }
+
+      if (sessionStorage.getItem(UPLOAD_SESSION_KEY) === "1") {
+        setUnlocked(true);
+      }
+
+      authForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const pass = document.getElementById("uploadPasswordInput").value;
+        try {
+          const res = await verifyFirebasePassword("auth/uploadPassword", pass);
+          if (res.ok) {
+            setUnlocked(true);
+          } else {
+            showStatus(authStatus, res.message, false);
+          }
+        } catch (err) {
+          showStatus(authStatus, "Lỗi xác thực: " + err.message, false);
+        }
+      });
+
+      lockBtn.addEventListener("click", () => {
+        setUnlocked(false);
+        document.getElementById("uploadPasswordInput").value = "";
+      });
+
+      function refreshPreview() {
+        wmOptions.style.display = enableWm.checked ? "flex" : "none";
+        if (!loadedImg) return;
+        renderWatermarkedCanvas(loadedImg, canvas, {
+          enabled: enableWm.checked,
+          text: wmText.value,
+          position: wmPos.value,
+          opacity: parseFloat(wmOpacity.value || "0.55")
+        });
+      }
+
+      fileInput.addEventListener("change", () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) return;
+        originalFileName = file.name;
+        const reader = new FileReader();
+        reader.onload = () => {
+          const img = new Image();
+          img.onload = () => {
+            loadedImg = img;
+            refreshPreview();
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+
+      [enableWm, wmText, wmPos, wmOpacity].forEach(el => {
+        el.addEventListener("input", refreshPreview);
+        el.addEventListener("change", refreshPreview);
+      });
+
+      uploadForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!loadedImg) {
+          showStatus(uploadStatus, "Vui lòng chọn một file ảnh trước.", false);
+          return;
+        }
+        refreshPreview();
+
+        const title = document.getElementById("artTitle").value.trim();
+        const isSecret = document.getElementById("isSecretArt").checked;
+        const watermarked = enableWm.checked && wmText.value.trim().length > 0;
+
+        submitBtn.disabled = true;
+        showStatus(uploadStatus, "Đang lấy token từ Firebase và đẩy ảnh lên GitHub...", true);
+
+        try {
+          const ghResult = await uploadCanvasToGitHub(canvas, originalFileName, isSecret);
+          await dbPush("artworks", {
+            title,
+            path: ghResult.path,
+            downloadUrl: ghResult.downloadUrl,
+            htmlUrl: ghResult.htmlUrl,
+            isSecret,
+            watermarked,
+            createdAt: Date.now()
+          });
+          showStatus(uploadStatus, "Tải thành công! Đã lưu tại: " + ghResult.path, true);
+          uploadForm.reset();
+          loadedImg = null;
+          canvas.getContext("2d").clearRect(0, 0, canvas.width, canvas.height);
+          refreshPreview();
+        } catch (err) {
+          showStatus(uploadStatus, "Lỗi: " + err.message, false);
+        } finally {
+          submitBtn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

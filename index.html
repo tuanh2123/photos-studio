@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Thư viện Mĩ thuật</title>
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="index.html">Art Vault</a>
+    <nav class="nav">
+      <a class="active" href="index.html">Thư viện</a>
+      <a href="upload.html">Tải ảnh lên</a>
+      <a href="secret.html">Mục bí mật</a>
+    </nav>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h1>Bộ sưu tập ảnh mĩ thuật</h1>
+      <p class="muted">Danh sách ảnh công khai lưu trên GitHub (thư mục <code>image/</code>) và đồng bộ qua Firebase.</p>
+      <div id="publicGallery" class="grid"></div>
+    </section>
+  </main>
+
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script src="assets/firebase-init.js"></script>
+  <script src="assets/common.js"></script>
+  <script>
+    (async function loadPublicGallery() {
+      const box = document.getElementById("publicGallery");
+      box.innerHTML = "<p class='muted'>Đang tải dữ liệu...</p>";
+      try {
+        const data = await dbGet("artworks");
+        const items = data ? Object.values(data).filter(x => x && !x.isSecret) : [];
+        items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+        if (!items.length) {
+          box.innerHTML = "<p class='muted'>Chưa có ảnh công khai nào.</p>";
+          return;
+        }
+
+        box.innerHTML = "";
+        for (const item of items) {
+          const card = document.createElement("article");
+          card.className = "art-card";
+
+          const img = document.createElement("img");
+          img.src = item.downloadUrl;
+          img.alt = item.title || "Artwork";
+          img.loading = "lazy";
+
+          const body = document.createElement("div");
+          body.className = "art-body";
+
+          const badge = document.createElement("span");
+          badge.className = "badge";
+          badge.textContent = item.watermarked ? "Có bản quyền" : "Gốc";
+
+          const title = document.createElement("div");
+          title.className = "art-title";
+          title.textContent = item.title || "Không tiêu đề";
+
+          const pathEl = document.createElement("div");
+          pathEl.className = "muted";
+          pathEl.textContent = item.path || "";
+
+          body.append(badge, title, pathEl);
+          card.append(img, body);
+          box.append(card);
+        }
+      } catch (err) {
+        box.innerHTML = "<p class='muted'>Không tải được danh sách: " + err.message + "</p>";
+      }
+    })();
+  </script>
+</body>
+</html>
